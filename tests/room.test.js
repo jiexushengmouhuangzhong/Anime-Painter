@@ -46,3 +46,19 @@ test('无限局内的别名缓存上限',()=>{
  for(let i=0;i<510;i++){g.q={title:'作品'+i};settle(g)}
  assert.equal(g.memory.length,500)
 })
+
+test('免密邀请忽略自动填充值，密码房必须验证，仅房主能解锁',async()=>{
+ const room=new Room('123456',()=>{})
+ const join=(i,password)=>room.join({readyState:1,send(){}},{token:String(i).padStart(32,'0'),name:'玩家'+i,create:i===0,password})
+ const host=join(0,'word')
+ assert.throws(()=>join(1,''),/设有密码/)
+ assert.throws(()=>join(1,'bad'),/不正确/)
+ const peer=join(1,'word')
+ assert.equal(room.view(peer).locked,true)
+ assert.equal(room.view(peer).password,undefined)
+ await assert.rejects(room.act(peer,{t:'unlock'}))
+ await room.act(host,{t:'unlock'})
+ assert.equal(room.view(peer).locked,false)
+ join(2,'浏览器自动填充')
+ assert.equal(room.clients.size,3)
+})

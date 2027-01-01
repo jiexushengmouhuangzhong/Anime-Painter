@@ -4,7 +4,9 @@
 <form id="enter"><h2>准备好开画了吗？</h2><div class="tabs"><button type="button" data-a="create" class="active">创建房间</button><button type="button" data-a="join">加入房间</button></div>
 <label>你的昵称<input id="nick" placeholder="画室里怎么称呼你？" maxlength="12" required autocomplete="off"></label>
 <label hidden id="codebox">房间号<input id="code" inputmode="numeric" maxlength="6" placeholder="六位数字"></label>
-<label>房间密码 <small>选填</small><input id="pwd" type="password" autocomplete="off" placeholder="无密码可留空" maxlength="50"></label>
+<label id="lockbox"><input id="lock" type="checkbox" autocomplete="off"> 设置房间密码 <small>默认免密</small></label>
+<label hidden id="pwdbox">房间密码 <small id="pwdhint">选填</small><input id="pwd" disabled type="password" autocomplete="new-password" placeholder="无密码可留空" maxlength="50"></label>
+<p id="joinError" class="danger" role="alert" hidden></p>
 <button id="go" class="primary">创建房间　→</button><small>无需注册　·　支持电脑、手机和平板</small></form></main>
 <section id="game" hidden>
 <div class="bar"><button id="invite" data-a="invite"></button><strong id="status"></strong><b id="time"></b><div id="admin"></div><button data-a="leave">离开</button></div>

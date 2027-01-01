@@ -36,7 +36,7 @@ export class PaintRoom{
    if(!this.room){
     const store=this.store??=new RoomStore(this.db,code)
     const room=attach(new Room(code),store)
-    if(!store.restore(room)&&!m.create)throw Error('房间已关闭')
+    if(!store.restore(room)&&!m.create)throw Error('没有找到这个房间。请确认房号和网址，或请房主重新发送邀请')
     this.room=room
     this.timer=setInterval(()=>{
      if(room.clients.size)room.tick()

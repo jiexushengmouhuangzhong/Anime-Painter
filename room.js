@@ -16,7 +16,13 @@ export class Room {
   check(/^[a-f0-9-]{32,64}$/.test(k),'请刷新后重试')
   let p=Object.values(g.people).find(p=>p.token===k)
   if(!p){
-   check(g.host?(!m.create&&g.password===clean(m.password)):(m.create),'房间不存在、房号冲突或密码错误')
+   if(g.host){
+    check(!m.create,'随机房号已被占用，请重新创建')
+    if(g.password){
+     check(clean(m.password),'这个房间设有密码，请向房主索取后再加入')
+     check(g.password===clean(m.password),'房间密码不正确，请重新输入')
+    }
+   }else check(m.create,'没有找到该房间，请确认房间号和游戏网址')
    check(Object.keys(g.people).length<100,'房间已达到累计加入上限');check(this.clients.size<g.c.cap,'房间已满')
    const name=clean(m.name,12);check(name&&!Object.values(g.people).some(x=>x.name===name),'请换一个昵称')
    p={name,token:k,id:crypto.randomUUID(),...stats()}
@@ -48,7 +54,7 @@ export class Room {
   const g=this.g,artist=g.artist===id,show=['result','over'].includes(g.phase),j=g.q?judge(g):null
   const left=Math.max(0,(g.end||0)-(g.paused||Date.now()))
   return {me:id,room:this.code,host:g.host,c:id===g.host?g.c:{...g.c,sources:''},size:g.pool.length,people:Object.values(g.people).map(({token,...p})=>({...p,online:this.clients.has(p.id)})),
-   phase:g.phase,paintId:g.paintId,artId:show&&g.gallery.at(-1)?.hasRef?g.gallery.at(-1).id:null,artist:g.artist,round:g.round,left,paused:g.paused,offline:g.offline,tip:g.tip,loading:g.loading,
+   locked:!!g.password,phase:g.phase,paintId:g.paintId,artId:show&&g.gallery.at(-1)?.hasRef?g.gallery.at(-1).id:null,artist:g.artist,round:g.round,left,paused:g.paused,offline:g.offline,tip:g.tip,loading:g.loading,
    choices:artist&&g.phase==='pick'?g.choices:null,q:artist||show?g.q:null,
    hint:g.q?.role&&(g.c.hint==='always'||g.c.hint==='half'&&left<=g.c.seconds*500)?g.q.show:null,
    head:artist?j?.head:null,batch:artist&&j?.head?this.batch(j):[],pending:artist&&j?.head?g.answers.length-j.head.seq:0,
@@ -113,9 +119,10 @@ export class Room {
   const g=this.g,p=g.people[id];if(!p||!this.clients.has(id))return
   const host=id===g.host,art=g.artist===id,t=m.t,person=Object.hasOwn(g.people,m.id)?g.people[m.id]:null
   if(!['preview','stroke','undo','redo'].includes(t)){const now=Date.now();if(now-(p.actionAt||0)>1000){p.actionAt=now;p.actions=0}check(++p.actions<12,'操作太频繁')}
-  check(['chat','transfer','kick','score','like','gallery','pause','stop','skip','reset','settings','start','next','refresh','search','roles','pick','answer','stroke','preview','undo','redo','ref','tip','end','judge','batch','revoke'].includes(t))
+  check(['chat','transfer','kick','score','like','gallery','pause','stop','skip','reset','settings','start','next','refresh','search','roles','pick','answer','stroke','preview','undo','redo','ref','tip','end','judge','batch','revoke','unlock'].includes(t))
   this.tick()
   if(t==='chat'){let s=clean(m.text,150);if(!s)return;check(!p.chatAt||Date.now()-p.chatAt>450,'发送太快');p.chatAt=Date.now();this.log(s,p.name)}
+  else if(t==='unlock'){check(host&&g.password);g.password='';this.log('房主已取消房间密码')}
   else if(t==='transfer'||t==='kick'||t==='score'){
    check(host&&person)
    if(t==='score'){let n=Number(m.n);check(Number.isInteger(n)&&Math.abs(n)<=100);person.score+=n;this.log(p.name+' 调整 '+person.name+' 的积分 '+(n>=0?'+':'')+n)}

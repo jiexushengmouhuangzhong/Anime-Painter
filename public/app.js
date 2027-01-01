@@ -40,13 +40,21 @@ modal.onclose=()=>{document.body.append($('toast'))}
 function send(t,data={}){if(sock?.readyState===1)sock.send(JSON.stringify({t,...data}));else toast('连接恢复中')}
 const isHost=()=>s.me===s.host,art=()=>s.me===s.artist,canDraw=()=>s&&art()&&s.phase==='paint'&&!s.paused
 const pad=board($('canvas'),send,canDraw)
-function mode(x){create=x;$('codebox').hidden=x;$('code').required=!x;$('go').textContent=x?'创建房间　→':'加入房间　→';document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.a===(x?'create':'join')))}
+function passwordFields(){
+ const lock=create&&$('lock').checked
+ $('pwdbox').hidden=$('pwd').disabled=create&&!lock
+ $('pwd').required=lock
+ $('pwdhint').textContent=lock?'必填，邀请链接不含密码':'无密码房可留空'
+ $('pwd').value=''
+}
+$('lock').onchange=passwordFields
+function mode(x){create=x;$('lockbox').hidden=!x;$('lock').checked=false;passwordFields();$('joinError').hidden=true;$('codebox').hidden=x;$('code').required=!x;$('go').textContent=x?'创建房间　→':'加入房间　→';document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.a===(x?'create':'join')))}
 $('nick').value=localStorage.nick||''
 document.body.classList.toggle('dark',localStorage.theme==='dark')
-const room=new URLSearchParams(location.search).get('room')
+const room=new URLSearchParams(location.search).get('room')?.trim().match(/^([0-9]{6})(?![0-9])/)?.[1]
 if(room){mode(false);$('code').value=room}
 function connect(code,first=false,password=''){
- quit=false;clearTimeout(retry)
+ quit=false;clearTimeout(retry);$('joinError').hidden=true
  const token=localStorage['room'+code]||Array.from(crypto.getRandomValues(new Uint8Array(18)),n=>n.toString(16).padStart(2,'0')).join('')
  const socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws?room='+code)
  sock=socket
@@ -61,7 +69,10 @@ function connect(code,first=false,password=''){
  if(socket!==sock)return
  const m=JSON.parse(e.data)
  if(m.rejected){quit=true;socket.close();$('go').disabled=false;$('game').hidden=true;$('home').hidden=false;s=null}
- if(m.error)toast(m.error)
+ if(m.error){
+ if(m.rejected){$('joinError').textContent=m.error;$('joinError').hidden=false;if(!create&&m.error.includes('密码')){$('pwd').focus();$('pwd').select()}}
+ toast(m.error)
+ }
  if(m.rows){rows=m.rows;searchRows()}
  if(m.gallery)gallery(m.gallery,s.room,dialog,send,toast)
  if('reference' in m){ref={round:m.round,image:m.reference};if(s)updateReference()}
@@ -80,7 +91,9 @@ function leave(){quit=true;clearTimeout(retry);sock?.close();s=null;modal.close(
 $('enter').onsubmit=e=>{e.preventDefault();localStorage.nick=$('nick').value.trim();if(!localStorage.nick)return toast('请输入昵称')
  const code=create?String(Math.floor(100000+Math.random()*900000)):$('code').value.trim()
  if(!/^\d{6}$/.test(code))return toast('请输入六位数字')
- $('go').disabled=true;connect(code,create,$('pwd').value)}
+ const password=$('pwd').disabled?'':$('pwd').value.trim()
+ if(create&&$('lock').checked&&!password)return toast('请设置密码或取消勾选')
+ $('go').disabled=true;connect(code,create,password)}
 if(room&&localStorage['room'+room])connect(room)
 function tone(hz){
  if(!ctx||localStorage.silent==='1')return
@@ -99,7 +112,7 @@ const name=id=>esc(s.people.find(p=>p.id===id)?.name||'已离开')
 function feed(id,body){const e=$(id);if(e.dataset.value!==body){e.dataset.value=body;e.innerHTML=body;e.scrollTop=e.scrollHeight}}
 function render(){
  const h=isHost(),a=art(),c=s.c,phase=s.phase,lobby=phase==='lobby',result=phase==='result',over=phase==='over',pick=phase==='pick',live=['paint','closing'].includes(phase),mine=s.wins?.find(w=>w.id===s.me)
- $('invite').textContent='房间 '+s.room+'　复制邀请'
+ $('invite').textContent=(s.locked?'🔒 有密码 ':'房间 ')+s.room+'　复制邀请'
  $('status').textContent=lobby?'准备大厅':over?'本局结束':'第 '+s.round+' 轮 · '+({pick:'画手选题',paint:'作画中',closing:'判题中',result:'本题揭晓'})[phase]
  html('admin',(s.total?btn('gallery','画廊 '+s.total):'')+(h?btn('manage','管理')+(live||pick?btn('pause',s.paused?'继续':'暂停'):''):''))
  clock()
@@ -141,7 +154,7 @@ function settings(){
  dialog('<h2>房间与题库设置</h2><form id="settings"><div class="fields">'+field('mode','玩法',{anime:'猜作品',role:'猜角色'})+field('match','判题方式',{smart:'智能判题',manual:'全人工',strict:'严格匹配'})+field('cap','人数上限',null,2,40)+field('seconds','作画秒数',null,10,600)+field('rounds','轮数（0 为无限）',null,0,50)+field('main','角色范围',{false:'主角与配角',true:'仅主角'})+field('hint','角色所属作品',{never:'隐藏',always:'开画显示',half:'过半显示'})+field('pop','热门题库',{true:'启用',false:'关闭'})+field('min','起始年份',null,1900,2100)+field('max','结束年份',null,1900,2100)+field('limit','热门数量',null,1,3000)+field('merge','来源组合',{or:'并集',and:'交集'})+field('status','BGM 收藏状态',{0:'全部',1:'想看',2:'看过',3:'在看',4:'搁置',5:'抛弃'})+'</div><label>BGM 来源 · 用空格分隔<input name="sources" placeholder="user:用户名 index:目录编号" value="'+esc(c.sources)+'"></label><button class="primary">应用设置</button></form>')
  $('settings').onsubmit=e=>{e.preventDefault();let data=Object.fromEntries(new FormData(e.target));for(let k in c)if(typeof c[k]==='number')data[k]=+data[k];else if(typeof c[k]==='boolean')data[k]=data[k]==='true';send('settings',{c:data});modal.close()}
 }
-function manage(){dialog('<h2>房间管理</h2>'+s.people.map(p=>'<div class="row"><b>'+esc(p.name)+'</b><div>'+btn('score','调分',p.id)+(p.online&&p.id!==s.me?btn('transfer','转让',p.id)+btn('kick','移出',p.id,'danger'):'')+'</div></div>').join('')+'<div class="chips">'+(!['lobby','over'].includes(s.phase)?btn('skip','跳过画手')+btn('stop','提前结算'):'')+btn('reset','重新开始','','danger')+'</div>')}
+function manage(){dialog('<h2>房间管理</h2>'+(s.locked?btn('unlock','取消房间密码'):'')+s.people.map(p=>'<div class="row"><b>'+esc(p.name)+'</b><div>'+btn('score','调分',p.id)+(p.online&&p.id!==s.me?btn('transfer','转让',p.id)+btn('kick','移出',p.id,'danger'):'')+'</div></div>').join('')+'<div class="chips">'+(!['lobby','over'].includes(s.phase)?btn('skip','跳过画手')+btn('stop','提前结算'):'')+btn('reset','重新开始','','danger')+'</div>')}
 $('guess').onsubmit=e=>{e.preventDefault();if(Date.now()<guessAt||!$('answer').value.trim())return;send('answer',{text:$('answer').value});guessAt=Date.now()+2020;$('answer').value='';$('answer').focus();clock()}
 $('chat').onsubmit=e=>{e.preventDefault();send('chat',{text:$('message').value});$('message').value=''}
 const tools={pen:'画笔',eraser:'橡皮',line:'直线',circle:'圆形',rect:'矩形',fill:'填色'}
@@ -164,7 +177,12 @@ document.addEventListener('click',async e=>{
  if(a==='toggle'){audio??=new Audio('/theme.mp3');audio.loop=true;audio.volume=Number(localStorage.vol||.15);if(audio.paused){try{await audio.play();b.textContent='暂停音乐'}catch{toast('播放失败，请检查音频或网络')}}else{audio.pause();b.textContent='播放音乐'}return}
  if(a==='create'||a==='join')return mode(a==='create')
  if(a==='leave'){if(confirm('离开当前房间？'))leave();return}
- if(a==='invite'){try{await navigator.clipboard.writeText(location.href);toast('邀请链接已复制')}catch{prompt('复制邀请链接',location.href)}return}
+ if(a==='unlock'){if(confirm('取消密码后，知道房间号的人都可加入。确定取消？')){send('unlock');modal.close()}return}
+ if(a==='invite'){
+ const link=location.origin+'/?room='+s.room
+ const note=s.locked?'（请另发房间密码）':''
+ try{await navigator.clipboard.writeText(link);toast('邀请链接已复制'+note)}catch{prompt('复制邀请链接'+note,link)}return
+ }
  if(a==='manage')return manage()
  if(a==='settings')return settings()
  if(a==='search'){dialog('<h2>搜索动画标题或编号</h2><form id="find"><input id="term" required><button>查找</button></form><div id="rows" class="picks"></div>');$('find').onsubmit=e=>{e.preventDefault();send('search',{text:$('term').value})};return}
