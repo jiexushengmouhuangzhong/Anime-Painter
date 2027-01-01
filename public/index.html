@@ -1,0 +1,18 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="cat.svg"><title>灵魂画师 · 动漫高手</title><link href="/style.css" rel="stylesheet"></head>
+<body><header><div class="logo"><i>✎</i> 灵魂画师</div><nav><button data-a="help">？ 玩法</button><button data-a="sound">♫ 声音</button><button data-a="theme" title="切换明暗主题">◐</button></nav></header>
+<main id="home"><article><span class="tag">✦　动 漫 高 手　/　你画我猜</span><h1>灵魂画师<span>！</span></h1><p>你来画，我来猜。看看谁和你最有默契？</p><img src="cat.svg" alt="拿着大铅笔的画家猫咪"></article>
+<form id="enter"><h2>准备好开画了吗？</h2><div class="tabs"><button type="button" data-a="create" class="active">创建房间</button><button type="button" data-a="join">加入房间</button></div>
+<label>你的昵称<input id="nick" placeholder="画室里怎么称呼你？" maxlength="12" required autocomplete="off"></label>
+<label hidden id="codebox">房间号<input id="code" inputmode="numeric" maxlength="6" placeholder="六位数字"></label>
+<label>房间密码 <small>选填</small><input id="pwd" type="password" autocomplete="off" placeholder="无密码可留空" maxlength="50"></label>
+<button id="go" class="primary">创建房间　→</button><small>无需注册　·　支持电脑、手机和平板</small></form></main>
+<section id="game" hidden>
+<div class="bar"><button id="invite" data-a="invite"></button><strong id="status"></strong><b id="time"></b><div id="admin"></div><button data-a="leave">离开</button></div>
+<div class="grid"><div id="stage" class="panel"><div id="notice"></div><div id="pick"></div>
+<div id="draw" hidden><div id="tools"></div><div id="paper"><canvas width="1000" height="650" id="canvas"></canvas><figure id="refCard" hidden><figcaption id="refCaption">参考图</figcaption><img id="refImage" alt="画手上传的参考图"><button data-a="removeRef">移除</button></figure></div><input id="refFile" type="file" accept="image/jpeg,image/png,image/webp" hidden><div id="judge"></div></div>
+<div id="actions"></div><form id="guess" hidden><input id="answer" placeholder="输入答案，回车抢答" autocomplete="off" maxlength="90" required><button class="primary">抢答</button></form></div>
+<aside><div class="panel"><h3 id="ranktitle">玩家</h3><div id="players"></div></div>
+<div class="panel"><h3>抢答公屏</h3><div id="feed" class="scroll"></div></div>
+<div class="panel"><h3>画室聊天</h3><div id="messages" class="scroll"></div><form id="chat"><input id="message" maxlength="150" placeholder="聊两句，别剧透…" required autocomplete="off"><button>发送</button></form></div></aside></div></section>
+<footer>ANIME PAINTER</footer>
+<dialog id="modal"><button class="close" data-a="close">×</button><div id="content"></div></dialog><div id="toast" hidden></div><script type="module" src="app.js"></script></body></html>
