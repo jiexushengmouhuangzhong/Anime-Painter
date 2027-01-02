@@ -18,7 +18,7 @@ export function judge(g){
  const wins=[],wrong=[],learned=[...g.known]
  let head=null
  for(const a of g.answers){
- if(wins.some(x=>x.id===a.id))continue
+ if(a.cancelled||wins.some(x=>x.id===a.id))continue
  const auto=match(g.q,g.c.match,a.text,learned)
  if(!auto&&a.ok===undefined){head=a;break}
  if(auto||a.ok){

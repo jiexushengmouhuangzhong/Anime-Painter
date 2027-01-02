@@ -59,15 +59,22 @@ function connect(code,first=false,password=''){
  const socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws?room='+code)
  sock=socket
  socket.onopen=()=>{if(sock!==socket||quit)return socket.close();send('join',{code,create:first,name:$('nick').value,password,token})}
+ function kicked(){
+  localStorage.removeItem('room'+code)
+  leave();$('code').value=code
+  $('joinError').textContent='你已被房主踢出房间';$('joinError').hidden=false
+ }
  socket.onclose=e=>{
  if(socket!==sock||quit)return
- if([4001,4003].includes(e.code)){leave();toast(e.code===4003?'你已被移出房间':'此身份已在其他页面登录');return}
+ if(e.code===4003)return kicked()
+ if(e.code===4001){leave();toast('此身份已在其他页面登录');return}
  $('go').disabled=false
  if(s){$('status').textContent='重连中…';retry=setTimeout(()=>connect(code),1600)}else toast('无法连接，请检查服务')
  }
  socket.onmessage=e=>{
  if(socket!==sock||quit)return
  const m=JSON.parse(e.data)
+ if(m.kicked||m.rejected&&m.error==='你已被房主踢出房间')return kicked()
  if(m.rejected){quit=true;socket.close();$('go').disabled=false;$('game').hidden=true;$('home').hidden=false;s=null}
  if(m.error){
  if(m.rejected){$('joinError').textContent=m.error;$('joinError').hidden=false;if(!create&&m.error.includes('密码')){$('pwd').focus();$('pwd').select()}}
@@ -109,7 +116,7 @@ function clock(){
  b.disabled=n>0||!!s.paused||sock?.readyState!==1;b.textContent=n>0?n+'s':'抢答'
 }
 setInterval(clock,200)
-const name=id=>esc(s.people.find(p=>p.id===id)?.name||'已离开')
+const name=id=>esc(s.people.find(p=>p.id===id)?.name||s.pastNames?.[id]||'已离开')
 function feed(id,body){const e=$(id);if(e.dataset.value!==body){e.dataset.value=body;e.innerHTML=body;e.scrollTop=e.scrollHeight}}
 function render(){
  const h=isHost(),a=art(),c=s.c,phase=s.phase,lobby=phase==='lobby',result=phase==='result',over=phase==='over',pick=phase==='pick',live=['paint','closing'].includes(phase),mine=s.wins?.find(w=>w.id===s.me)
@@ -118,7 +125,7 @@ function render(){
  html('admin',(s.total?btn('gallery','画廊 '+s.total):'')+(h?btn('manage','管理')+(live||pick?btn('pause',s.paused?'继续':'暂停'):''):''))
  clock()
  $('ranktitle').textContent='玩家 '+s.people.filter(x=>x.online).length+' / '+c.cap
- html('players',[...s.people].sort((x,y)=>y.score-x.score).map(p=>'<div class="row"><span>'+(p.id===s.artist?'✎ ':'')+esc(p.name)+(p.id===s.me?' (我)':'')+(p.id===s.host?' · 房主':'')+(p.online?'':' · 离线')+'</span><b>'+p.score+' 分</b></div>').join(''))
+ html('players',[...s.people].sort((x,y)=>y.score-x.score).map(p=>'<div class="row"><span>'+(p.id===s.artist?'✎ ':'')+esc(p.name)+(p.id===s.me?' (我)':'')+(p.id===s.host?' · 房主':'')+(p.online?'':' · 离线')+'</span><b>'+p.score+' 分</b>'+(h&&p.id!==s.me?btn('kick','踢出',p.id,'danger'):'')+'</div>').join(''))
  feed('messages',s.messages.map(m=>'<div>'+(m.by?'<b>'+esc(m.by)+'　</b>':'')+esc(m.text)+'</div>').join(''))
  feed('feed',(s.wrong||[]).map(x=>'<div>'+name(x.id)+' 猜的是 '+esc(x.text)+'</div>').join('')+(s.wins||[]).map(x=>'<div class="ok">✓ '+name(x.id)+' 猜对了！ +'+x.points+'</div>').join(''))
  updateReference();$('draw').hidden=!(live||result);$('tools').hidden=!a||phase!=='paint'||!!s.paused;$('canvas').classList.toggle('ready',canDraw())
@@ -155,7 +162,7 @@ function settings(){
  dialog('<h2>房间与题库设置</h2><form id="settings"><div class="fields">'+field('mode','玩法',{anime:'猜作品',role:'猜角色'})+field('match','判题方式',{smart:'智能判题',manual:'全人工',strict:'严格匹配'})+field('cap','人数上限',null,2,40)+field('seconds','作画秒数',null,10,600)+field('rounds','轮数（0 为无限）',null,0,50)+field('main','角色范围',{false:'主角与配角',true:'仅主角'})+field('hint','角色所属作品',{never:'隐藏',always:'开画显示',half:'过半显示'})+field('pop','热门题库',{true:'启用',false:'关闭'})+field('min','起始年份',null,1900,2100)+field('max','结束年份',null,1900,2100)+field('limit','热门数量',null,1,3000)+field('merge','来源组合',{or:'并集',and:'交集'})+field('status','BGM 收藏状态',{0:'全部',1:'想看',2:'看过',3:'在看',4:'搁置',5:'抛弃'})+'</div><label>BGM 来源 · 用空格分隔<input name="sources" placeholder="user:用户名 index:目录编号" value="'+esc(c.sources)+'"></label><button class="primary">应用设置</button></form>')
  $('settings').onsubmit=e=>{e.preventDefault();let data=Object.fromEntries(new FormData(e.target));for(let k in c)if(typeof c[k]==='number')data[k]=+data[k];else if(typeof c[k]==='boolean')data[k]=data[k]==='true';send('settings',{c:data});modal.close()}
 }
-function manage(){dialog('<h2>房间管理</h2>'+(s.locked?btn('unlock','取消房间密码'):'')+s.people.map(p=>'<div class="row"><b>'+esc(p.name)+'</b><div>'+btn('score','调分',p.id)+(p.online&&p.id!==s.me?btn('transfer','转让',p.id)+btn('kick','移出',p.id,'danger'):'')+'</div></div>').join('')+'<div class="chips">'+(!['lobby','over'].includes(s.phase)?btn('skip','跳过画手')+btn('stop','提前结算'):'')+btn('reset','重新开始','','danger')+'</div>')}
+function manage(){dialog('<h2>房间管理</h2>'+(s.locked?btn('unlock','取消房间密码'):'')+s.people.map(p=>'<div class="row"><b>'+esc(p.name)+'</b><div>'+btn('score','调分',p.id)+(p.online&&p.id!==s.me?btn('transfer','转让',p.id):'')+(p.id!==s.me?btn('kick','踢出',p.id,'danger'):'')+'</div></div>').join('')+'<div class="chips">'+(!['lobby','over'].includes(s.phase)?btn('skip','跳过画手')+btn('stop','提前结算'):'')+btn('reset','重新开始','','danger')+'</div>')}
 $('guess').onsubmit=e=>{e.preventDefault();if(s?.paused||sock?.readyState!==1||Date.now()<guessAt||!$('answer').value.trim())return;send('answer',{text:$('answer').value});guessAt=Date.now()+2020;$('answer').value='';$('answer').focus();clock()}
 $('chat').onsubmit=e=>{e.preventDefault();send('chat',{text:$('message').value});$('message').value=''}
 const tools={pen:'画笔',eraser:'橡皮',line:'直线',circle:'圆形',rect:'矩形',fill:'填色'}
@@ -198,6 +205,13 @@ document.addEventListener('click',async e=>{
  if(a==='batch'){const items=s.batch;if(confirm('以下答案全部判错？\n'+items.map(x=>name(x.id)+'：'+x.text).join('\n')))send('batch',{seq:items[0].seq,last:items.at(-1).seq});return}
  if(a==='tip'){let text=prompt('发送文字提示');if(text)send(a,{text});return}
  if(a==='score'){let n=prompt('调整分数（可输入负数）');if(n)send(a,{id:v,n});modal.close();return}
- if(['reset','stop','kick','transfer','skip','end'].includes(a)){if(!confirm('确认'+b.textContent+'？'))return;modal.close()}
+ if(a==='kick'){
+  const person=s.people.find(p=>p.id===v)
+  if(!isHost()||!person||v===s.me)return
+  const note=s.artist===v&&['pick','paint','closing'].includes(s.phase)?'当前画手将被跳过，已判定的得分保留。':''
+  if(confirm('确定将「'+person.name+'」踢出房间？'+note)){send('kick',{id:v});modal.close()}
+  return
+ }
+ if(['reset','stop','transfer','skip','end'].includes(a)){if(!confirm('确认'+b.textContent+'？'))return;modal.close()}
  send(a,{id:v})
 })

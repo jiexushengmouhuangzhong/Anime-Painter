@@ -77,3 +77,46 @@ test('撤销和重做正确增减画布占用',async()=>{
  await r.act(a,{t:'redo'})
  assert.equal(g.coords,4)
 })
+
+test('只有房主可以踢人，无法踢自己，立即清理座位且旧连接不能复活',async()=>{
+ const {r,g,a,b,c,login}=setup()
+ g.c.cap=3
+ await assert.rejects(r.act(c,{t:'kick',id:b}))
+ await assert.rejects(r.act(a,{t:'kick',id:a}))
+ const sock=r.clients.get(b)
+ let code;sock.close=n=>code=n
+ await r.act(a,{t:'kick',id:b})
+ assert.equal(code,4003)
+ assert(!r.clients.has(b));assert(!g.order.includes(b))
+ assert(!r.view(a).people.some(p=>p.id===b))
+ assert.throws(()=>login(1),/踢出/)
+ login(3)
+ assert.equal(r.clients.size,3)
+ r.leave(b,sock)
+ assert.equal(g.phase,'paint')
+})
+test('踢掉待判队首后，下一条自动判定，已获得的名次不变',async()=>{
+ const {r,g,a,b,c}=setup()
+ await r.act(b,{t:'answer',text:'错误'})
+ await r.act(c,{t:'answer',text:g.q.title})
+ await r.act(a,{t:'kick',id:b})
+ assert.equal(g.phase,'result')
+ assert.equal(g.people[c].score,10)
+ assert.equal(g.people[a].score,2)
+})
+test('踢掉断线画手后立即结算，迟到的 close 不会触发重连暂停',async()=>{
+ const {r,g,a,b,c,drop}=setup()
+ g.artist=b
+ await r.act(c,{t:'answer',text:g.q.title})
+ drop(b);assert(g.paused)
+ await r.act(a,{t:'kick',id:b})
+ assert(!g.paused&&!g.offline);assert.equal(g.phase,'result')
+ assert.equal(g.people[c].score,10)
+ assert.equal(r.view(a).pastNames[b],'玩家1')
+})
+test('选题时踢掉画手，立即轮到下一位',async()=>{
+ const {r,g,a,b,c}=setup()
+ g.artist=b;g.phase='pick';g.order=[c];g.q=null
+ await r.act(a,{t:'kick',id:b})
+ assert.equal(g.artist,c);assert.equal(g.phase,'pick');assert(!g.offline)
+})

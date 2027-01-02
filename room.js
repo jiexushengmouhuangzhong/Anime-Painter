@@ -15,6 +15,7 @@ export class Room {
   const g=this.g,k=clean(m.token,80)
   check(/^[a-f0-9-]{32,64}$/.test(k),'请刷新后重试')
   let p=Object.values(g.people).find(p=>p.token===k)
+  check(!p?.removed,'你已被房主踢出房间')
   if(!p||!this.clients.has(p.id)){
    const reserve=g.offline&&p?.id!==g.artist?1:0
    check(this.clients.size+reserve<g.c.cap,'房间已满')
@@ -28,7 +29,7 @@ export class Room {
     }
    }else check(m.create,'没有找到该房间，请确认房间号和游戏网址')
    check(Object.keys(g.people).length<100,'房间已达到累计加入上限')
-   const name=clean(m.name,12);check(name&&!Object.values(g.people).some(x=>x.name===name),'请换一个昵称')
+   const name=clean(m.name,12);check(name&&!Object.values(g.people).some(x=>!x.removed&&x.name===name),'请换一个昵称')
    p={name,token:k,id:crypto.randomUUID(),...stats()}
    g.people[p.id]=p
    if(!g.host){g.host=p.id;g.password=clean(m.password)}
@@ -52,6 +53,27 @@ export class Room {
   if(!g.paused&&g.phase==='paint'&&this.allSolved(judge(g)))this.finish()
   this.publish()
  }
+ kick(target){
+  const g=this.g,id=target.id,socket=this.clients.get(id)
+  check(id!==g.host&&!target.removed,'无法踢出该玩家')
+  // Remove membership before close so the disconnect handler cannot reserve a seat.
+  this.clients.delete(id)
+  target.removed=true
+  g.order=g.order?.filter(x=>x!==id)??[]
+  this.log(target.name+' 已被房主踢出房间')
+  if(socket?.readyState===1){
+   socket.send(JSON.stringify({kicked:true}))
+   socket.close(4003,'removed')
+  }
+  if(g.artist===id&&g.phase==='pick'){this.next();return}
+  if(!['paint','closing'].includes(g.phase))return
+  if(g.artist===id){this.finish();return}
+  // Keep previous verdicts and ranks. Skip pending guesses without renumbering the queue.
+  const head=judge(g).head
+  if(head)for(const a of g.answers)if(a.id===id&&a.seq>=head.seq)a.cancelled=true
+  const j=judge(g)
+  if(!g.paused&&((g.phase==='closing'&&!j.head)||this.allSolved(j)))this.finish()
+ }
  allSolved(j){
   const guessers=this.online().filter(id=>id!==this.g.artist)
   return !j.head&&guessers.length>0&&guessers.every(id=>j.wins.some(w=>w.id===id))
@@ -62,18 +84,18 @@ export class Room {
  view(id){
   const g=this.g,artist=g.artist===id,show=['result','over'].includes(g.phase),j=g.q?judge(g):null
   const left=Math.max(0,(g.end||0)-(g.paused||Date.now()))
-  return {me:id,room:this.code,host:g.host,c:id===g.host?g.c:{...g.c,sources:''},size:g.pool.length,people:Object.values(g.people).map(({token,...p})=>({...p,online:this.clients.has(p.id)})),
+  return {me:id,room:this.code,host:g.host,c:id===g.host?g.c:{...g.c,sources:''},size:g.pool.length,pastNames:Object.fromEntries(Object.values(g.people).filter(p=>p.removed&&(g.artist===p.id||g.answers.some(a=>a.id===p.id&&!a.cancelled))).map(p=>[p.id,p.name])),people:Object.values(g.people).filter(p=>!p.removed).map(({token,...p})=>({...p,online:this.clients.has(p.id)})),
    locked:!!g.password,phase:g.phase,paintId:g.paintId,artId:show&&g.gallery.at(-1)?.hasRef?g.gallery.at(-1).id:null,artist:g.artist,round:g.round,left,paused:g.paused,offline:g.offline,tip:g.tip,loading:g.loading,
    choices:artist&&g.phase==='pick'?g.choices:null,q:artist||show?g.q:null,
    hint:g.q?.role&&(g.c.hint==='always'||g.c.hint==='half'&&left<=g.c.seconds*500)?g.q.show:null,
-   head:artist?j?.head:null,batch:artist&&j?.head?this.batch(j):[],pending:artist&&j?.head?g.answers.slice(j.head.seq).filter(a=>!j.wins.some(w=>w.id===a.id)).length:0,
+   head:artist?j?.head:null,batch:artist&&j?.head?this.batch(j):[],pending:artist&&j?.head?g.answers.slice(j.head.seq).filter(a=>!a.cancelled&&!j.wins.some(w=>w.id===a.id)).length:0,
    wins:j?.wins.map(({id,points,ms})=>({id,points,ms})),wrong:j?.wrong.map(({id,text})=>({id,text})).slice(-100),
    messages:g.messages,total:g.gallery.length}
  }
  batch(j){
   const g=this.g,result=[]
   for(const a of g.answers.slice(j.head.seq)){
-   if(j.wins.some(x=>x.id===a.id))continue
+   if(a.cancelled||j.wins.some(x=>x.id===a.id))continue
    if(result.length>=6||match(g.q,g.c.match,a.text,j.learned))break
    result.push({seq:a.seq,text:a.text,id:a.id})
   }
@@ -135,10 +157,10 @@ export class Room {
   if(t==='chat'){let s=clean(m.text,150);if(!s)return;check(!p.chatAt||Date.now()-p.chatAt>450,'发送太快');p.chatAt=Date.now();this.log(s,p.name)}
   else if(t==='unlock'){check(host&&g.password);g.password='';this.log('房主已取消房间密码')}
   else if(t==='transfer'||t==='kick'||t==='score'){
-   check(host&&person)
-   if(t==='score'){let n=Number(m.n);check(Number.isInteger(n)&&Math.abs(n)<=100);person.score+=n;this.log(p.name+' 调整 '+person.name+' 的积分 '+(n>=0?'+':'')+n)}
-   else{check(m.id!==id&&this.clients.has(m.id));if(t==='transfer')g.host=m.id
-    else{this.clients.get(m.id).close(4003,'removed');person.token='';this.log(person.name+' 已被移出')}}
+   check(host&&person&&!person.removed,'仅房主可管理当前玩家')
+   if(t==='kick')this.kick(person)
+   else if(t==='score'){let n=Number(m.n);check(Number.isInteger(n)&&Math.abs(n)<=100);person.score+=n;this.log(p.name+' 调整 '+person.name+' 的积分 '+(n>=0?'+':'')+n)}
+   else{check(m.id!==id&&this.clients.has(m.id));g.host=m.id}
   }
   else if(t==='like'){const item=g.gallery.find(x=>x.id===m.id);check(item);if(!item.likes.includes(id))item.likes.push(id)}
   else if(t==='gallery'){this.send(id,{gallery:g.gallery});return}
@@ -146,7 +168,7 @@ export class Room {
    if(g.manualPause)this.pause()
    else{this.resume();if(g.phase==='paint'&&this.allSolved(judge(g)))this.finish()}}
   else if(t==='stop'||t==='skip'){check(host&&g.phase!=='lobby');if(t==='stop')this.finish(true);else if(g.phase==='pick')this.next();else if(['paint','closing'].includes(g.phase))this.finish()}
-  else if(t==='reset'){check(host);this.epoch++;this.removeArt?.();Object.assign(g,{phase:'lobby',manualPause:false,round:0,strokes:[],reference:'',paintId:null,order:[],q:null,artist:null,paused:0,offline:0,history:{},memory:[],gallery:[],answers:[],loading:false,tip:''});for(let x of Object.values(g.people))Object.assign(x,stats());for(let x of this.online())this.sync(x)}
+  else if(t==='reset'){check(host);this.epoch++;this.removeArt?.();Object.assign(g,{phase:'lobby',manualPause:false,round:0,strokes:[],reference:'',paintId:null,order:[],q:null,artist:null,paused:0,offline:0,history:{},memory:[],gallery:[],answers:[],loading:false,tip:''});for(let x of Object.values(g.people)){if(x.removed)delete g.people[x.id];else Object.assign(x,stats())};for(let x of this.online())this.sync(x)}
   else if(t==='settings'){
    check(host&&g.phase==='lobby'&&m.c&&typeof m.c==='object')
    const c=Object.fromEntries(Object.keys(defaults).map(k=>[k,m.c[k]??defaults[k]]))
