@@ -32,7 +32,7 @@ export function board(el,send,canDraw){
  if(line.pts.length<5998)line.pts.push(...point(e));show();paint(c,line)
  if(Date.now()-last>75){send('preview',{s:line});last=Date.now()}
  }
- el.onpointercancel=()=>{line=null;show()}
+ el.onpointercancel=()=>{if(line)send('cancelPreview');line=null;show()}
  el.onpointerup=e=>{if(!line)return;const s=line;line=null;if(!canDraw())return show();commit(s);send('stroke',{s})}
- return {opt,commit,preview(s){show();paint(c,s)},reset(a){line=null;blank(b);a.forEach(s=>paint(b,s));show()},clear(){let s={...opt,tool:'clear',pts:[0,0]};commit(s);send('stroke',{s})}}
+ return {opt,commit,cancel(){line=null;show()},preview(s){show();paint(c,s)},reset(a){line=null;blank(b);a.forEach(s=>paint(b,s));show()},clear(){let s={...opt,tool:'clear',pts:[0,0]};commit(s);send('stroke',{s})}}
 }

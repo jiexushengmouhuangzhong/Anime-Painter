@@ -37,8 +37,8 @@ const modal=$('modal')
 function dialog(str){$('content').innerHTML=str;if(!modal.open)modal.showModal()}
 function toast(str){const el=$('toast');(modal.open?modal:document.body).append(el);el.textContent=str;el.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>el.hidden=true,3200)}
 modal.onclose=()=>{document.body.append($('toast'))}
-function send(t,data={}){if(sock?.readyState===1)sock.send(JSON.stringify({t,...data}));else toast('连接恢复中')}
-const isHost=()=>s.me===s.host,art=()=>s.me===s.artist,canDraw=()=>s&&art()&&s.phase==='paint'&&!s.paused
+function send(t,data={}){if(sock?.readyState===1)sock.send(JSON.stringify({t,round:s?.paintId,...data}));else toast('连接恢复中')}
+const isHost=()=>s.me===s.host,art=()=>s.me===s.artist,canDraw=()=>sock?.readyState===1&&s&&art()&&s.phase==='paint'&&!s.paused
 const pad=board($('canvas'),send,canDraw)
 function passwordFields(){
  const lock=create&&$('lock').checked
@@ -58,7 +58,7 @@ function connect(code,first=false,password=''){
  const token=localStorage['room'+code]||Array.from(crypto.getRandomValues(new Uint8Array(18)),n=>n.toString(16).padStart(2,'0')).join('')
  const socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws?room='+code)
  sock=socket
- socket.onopen=()=>send('join',{code,create:first,name:$('nick').value,password,token})
+ socket.onopen=()=>{if(sock!==socket||quit)return socket.close();send('join',{code,create:first,name:$('nick').value,password,token})}
  socket.onclose=e=>{
  if(socket!==sock||quit)return
  if([4001,4003].includes(e.code)){leave();toast(e.code===4003?'你已被移出房间':'此身份已在其他页面登录');return}
@@ -66,7 +66,7 @@ function connect(code,first=false,password=''){
  if(s){$('status').textContent='重连中…';retry=setTimeout(()=>connect(code),1600)}else toast('无法连接，请检查服务')
  }
  socket.onmessage=e=>{
- if(socket!==sock)return
+ if(socket!==sock||quit)return
  const m=JSON.parse(e.data)
  if(m.rejected){quit=true;socket.close();$('go').disabled=false;$('game').hidden=true;$('home').hidden=false;s=null}
  if(m.error){
@@ -76,12 +76,13 @@ function connect(code,first=false,password=''){
  if(m.rows){rows=m.rows;searchRows()}
  if(m.gallery)gallery(m.gallery,s.room,dialog,send,toast)
  if('reference' in m){ref={round:m.round,image:m.reference};if(s)updateReference()}
+ if(m.cancelPreview)pad.cancel()
  if(m.board)pad.reset(m.board)
  if(m.stroke)pad.commit(m.stroke)
  if(m.preview)pad.preview(m.preview)
  if(m.state){
  if(!s){localStorage['room'+code]=token;history.replaceState(null,'','?room='+code);$('home').hidden=true;$('game').hidden=false}
- const old=s;s=m.state;if(ref?.round!==s.paintId)ref=null
+ const old=s;s=m.state;if(old?.phase==='paint'&&(s.phase!=='paint'||s.paused))pad.cancel();if(ref?.round!==s.paintId)ref=null
  if(old?.phase!==s.phase){if(modal.open)modal.close();rows=[];$('answer').value='';guessAt=0;alarm=false}
  if(s.phase==='paint'&&s.wins?.length>(old?.wins?.length||0))tone(740)
  deadline=Date.now()+s.left;render()
@@ -105,7 +106,7 @@ function clock(){
  $('time').textContent=s.offline?'等待画手 '+Math.max(0,Math.ceil((s.offline-Date.now())/1000))+'s':s.paused?'已暂停':s.phase==='paint'?Math.max(0,left)+'s':''
  if(s.phase==='paint'&&left<=10&&!alarm){tone(520);alarm=true}
  const b=$('guess').querySelector('button'),n=Math.ceil((guessAt-Date.now())/1000)
- b.disabled=n>0||!!s.paused;b.textContent=n>0?n+'s':'抢答'
+ b.disabled=n>0||!!s.paused||sock?.readyState!==1;b.textContent=n>0?n+'s':'抢答'
 }
 setInterval(clock,200)
 const name=id=>esc(s.people.find(p=>p.id===id)?.name||'已离开')
@@ -120,7 +121,7 @@ function render(){
  html('players',[...s.people].sort((x,y)=>y.score-x.score).map(p=>'<div class="row"><span>'+(p.id===s.artist?'✎ ':'')+esc(p.name)+(p.id===s.me?' (我)':'')+(p.id===s.host?' · 房主':'')+(p.online?'':' · 离线')+'</span><b>'+p.score+' 分</b></div>').join(''))
  feed('messages',s.messages.map(m=>'<div>'+(m.by?'<b>'+esc(m.by)+'　</b>':'')+esc(m.text)+'</div>').join(''))
  feed('feed',(s.wrong||[]).map(x=>'<div>'+name(x.id)+' 猜的是 '+esc(x.text)+'</div>').join('')+(s.wins||[]).map(x=>'<div class="ok">✓ '+name(x.id)+' 猜对了！ +'+x.points+'</div>').join(''))
- updateReference();$('draw').hidden=!(live||result);$('tools').hidden=!a||phase!=='paint';$('canvas').classList.toggle('ready',canDraw())
+ updateReference();$('draw').hidden=!(live||result);$('tools').hidden=!a||phase!=='paint'||!!s.paused;$('canvas').classList.toggle('ready',canDraw())
  $('guess').hidden=a||!!mine||phase!=='paint'
  const tags='<div class="chips">'+[c.mode==='anime'?'猜作品':'猜角色',c.seconds+' 秒 / 题',c.rounds?c.rounds+' 轮':'无限轮',s.size+' 部动画',{smart:'智能判题',strict:'严格匹配',manual:'人工判题'}[c.match]].map(x=>'<span>'+x+'</span>').join('')+'</div>'
  let notice='',actions='',picks='',judge=''
@@ -155,13 +156,13 @@ function settings(){
  $('settings').onsubmit=e=>{e.preventDefault();let data=Object.fromEntries(new FormData(e.target));for(let k in c)if(typeof c[k]==='number')data[k]=+data[k];else if(typeof c[k]==='boolean')data[k]=data[k]==='true';send('settings',{c:data});modal.close()}
 }
 function manage(){dialog('<h2>房间管理</h2>'+(s.locked?btn('unlock','取消房间密码'):'')+s.people.map(p=>'<div class="row"><b>'+esc(p.name)+'</b><div>'+btn('score','调分',p.id)+(p.online&&p.id!==s.me?btn('transfer','转让',p.id)+btn('kick','移出',p.id,'danger'):'')+'</div></div>').join('')+'<div class="chips">'+(!['lobby','over'].includes(s.phase)?btn('skip','跳过画手')+btn('stop','提前结算'):'')+btn('reset','重新开始','','danger')+'</div>')}
-$('guess').onsubmit=e=>{e.preventDefault();if(Date.now()<guessAt||!$('answer').value.trim())return;send('answer',{text:$('answer').value});guessAt=Date.now()+2020;$('answer').value='';$('answer').focus();clock()}
+$('guess').onsubmit=e=>{e.preventDefault();if(s?.paused||sock?.readyState!==1||Date.now()<guessAt||!$('answer').value.trim())return;send('answer',{text:$('answer').value});guessAt=Date.now()+2020;$('answer').value='';$('answer').focus();clock()}
 $('chat').onsubmit=e=>{e.preventDefault();send('chat',{text:$('message').value});$('message').value=''}
 const tools={pen:'画笔',eraser:'橡皮',line:'直线',circle:'圆形',rect:'矩形',fill:'填色'}
 html('tools',Object.entries(tools).map(([k,v])=>btn('tool',v,k,k==='pen'?'active':'')).join('')+btn('undo','↶')+btn('redo','↷')+btn('clear','清空')+'<br>'+['#2d304b','#fa7272','#ffac44','#fdd764','#54b989','#489ce0','#9d78d4'].map(x=>'<button class="dot" style="background:'+x+'" data-a="color" data-v="'+x+'"></button>').join('')+'<input type="color" id="color" value="#2d304b">粗细<input type="range" id="w" min="1" max="65" value="6">透明度<input type="range" id="alpha" min="0.1" max="1" step="0.05" value="1">')
 for(let k of ['color','w','alpha'])$(k).oninput=e=>pad.opt[k]=k==='color'?e.target.value:+e.target.value
-document.addEventListener('keydown',e=>{if(!s||!art()||modal.open||e.target.matches('input,textarea,select'))return
- if(e.ctrlKey&&e.key==='z'){e.preventDefault();send('undo')}else if(s.head&&['y','n'].includes(e.key.toLowerCase()))send('judge',{seq:s.head.seq,ok:e.key.toLowerCase()==='y'})})
+document.addEventListener('keydown',e=>{if(!s||!art()||s.paused||e.isComposing||e.repeat||modal.open||e.target.matches('input,textarea,select'))return
+ if(e.ctrlKey||e.metaKey){if(canDraw()&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();send(e.shiftKey||e.key.toLowerCase()==='y'?'redo':'undo')}return}if(!e.altKey&&s.head&&['y','n'].includes(e.key.toLowerCase()))send('judge',{seq:s.head.seq,ok:e.key.toLowerCase()==='y'})})
 document.addEventListener('click',async e=>{
  if(window.AudioContext)ctx??=new AudioContext()
  const b=e.target.closest('[data-a]');if(!b)return
@@ -191,7 +192,7 @@ document.addEventListener('click',async e=>{
  if(a==='color'){pad.opt.color=$('color').value=v;return}
  if(a==='uploadRef'){if(confirm('选择你有权使用的参考图。作画时仅你可见，揭晓后会展示给全房间并保存到本局画廊。'))$('refFile').click();return}
  if(a==='removeRef')return send('ref',{image:'',round:s.paintId})
- if(a==='clear'){if(confirm('清空画布？'))pad.clear();return}
+ if(a==='clear'){if(!canDraw())return;if(confirm('清空画布？'))pad.clear();return}
  if(a==='fullscreen'){if(document.fullscreenElement)await document.exitFullscreen();else await $('stage').requestFullscreen();return}
  if(a==='yes'||a==='no')return send('judge',{ok:a==='yes',seq:s.head?.seq})
  if(a==='batch'){const items=s.batch;if(confirm('以下答案全部判错？\n'+items.map(x=>name(x.id)+'：'+x.text).join('\n')))send('batch',{seq:items[0].seq,last:items.at(-1).seq});return}

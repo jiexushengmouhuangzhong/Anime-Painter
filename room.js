@@ -15,6 +15,10 @@ export class Room {
   const g=this.g,k=clean(m.token,80)
   check(/^[a-f0-9-]{32,64}$/.test(k),'请刷新后重试')
   let p=Object.values(g.people).find(p=>p.token===k)
+  if(!p||!this.clients.has(p.id)){
+   const reserve=g.offline&&p?.id!==g.artist?1:0
+   check(this.clients.size+reserve<g.c.cap,'房间已满')
+  }
   if(!p){
    if(g.host){
     check(!m.create,'随机房号已被占用，请重新创建')
@@ -23,7 +27,7 @@ export class Room {
      check(g.password===clean(m.password),'房间密码不正确，请重新输入')
     }
    }else check(m.create,'没有找到该房间，请确认房间号和游戏网址')
-   check(Object.keys(g.people).length<100,'房间已达到累计加入上限');check(this.clients.size<g.c.cap,'房间已满')
+   check(Object.keys(g.people).length<100,'房间已达到累计加入上限')
    const name=clean(m.name,12);check(name&&!Object.values(g.people).some(x=>x.name===name),'请换一个昵称')
    p={name,token:k,id:crypto.randomUUID(),...stats()}
    g.people[p.id]=p
@@ -32,7 +36,7 @@ export class Room {
   }
   const old=this.clients.get(p.id);this.clients.set(p.id,socket)
   if(old&&old!==socket)old.close(4001,'replaced')
-  if(g.offline&&p.id===g.artist){g.offline=0;this.resume()}
+  if(g.offline&&p.id===g.artist){g.offline=0;if(!g.manualPause)this.resume()}
   if(!this.clients.has(g.host)&&!this.recovering)g.host=p.id
   if(p.id===g.host)this.recovering=false
   this.empty=0;this.sync(p.id);this.publish()
@@ -45,7 +49,12 @@ export class Room {
   if(!this.clients.size)this.empty=Date.now()
   if(g.host===id&&this.clients.size)g.host=this.online()[0]
   if(g.artist===id&&['pick','paint','closing'].includes(g.phase)){this.pause();g.offline=Date.now()+60000}
+  if(!g.paused&&g.phase==='paint'&&this.allSolved(judge(g)))this.finish()
   this.publish()
+ }
+ allSolved(j){
+  const guessers=this.online().filter(id=>id!==this.g.artist)
+  return !j.head&&guessers.length>0&&guessers.every(id=>j.wins.some(w=>w.id===id))
  }
  sync(id){this.send(id,{board:this.g.strokes});if(id===this.g.artist&&this.g.reference)this.send(id,{reference:this.g.reference,round:this.g.paintId})}
  pause(){this.g.paused||=Date.now()}
@@ -57,7 +66,7 @@ export class Room {
    locked:!!g.password,phase:g.phase,paintId:g.paintId,artId:show&&g.gallery.at(-1)?.hasRef?g.gallery.at(-1).id:null,artist:g.artist,round:g.round,left,paused:g.paused,offline:g.offline,tip:g.tip,loading:g.loading,
    choices:artist&&g.phase==='pick'?g.choices:null,q:artist||show?g.q:null,
    hint:g.q?.role&&(g.c.hint==='always'||g.c.hint==='half'&&left<=g.c.seconds*500)?g.q.show:null,
-   head:artist?j?.head:null,batch:artist&&j?.head?this.batch(j):[],pending:artist&&j?.head?g.answers.length-j.head.seq:0,
+   head:artist?j?.head:null,batch:artist&&j?.head?this.batch(j):[],pending:artist&&j?.head?g.answers.slice(j.head.seq).filter(a=>!j.wins.some(w=>w.id===a.id)).length:0,
    wins:j?.wins.map(({id,points,ms})=>({id,points,ms})),wrong:j?.wrong.map(({id,text})=>({id,text})).slice(-100),
    messages:g.messages,total:g.gallery.length}
  }
@@ -88,7 +97,7 @@ export class Room {
  }
  next(){
   const g=this.g;this.epoch=(this.epoch||0)+1
-  Object.assign(g,{paused:0,offline:0,end:0,loading:false,tip:'',answers:[],known:[],q:null,reference:'',paintId:null,strokes:[],redo:[],choices:[],last:{}})
+  Object.assign(g,{manualPause:false,paused:0,offline:0,end:0,loading:false,tip:'',answers:[],known:[],q:null,reference:'',paintId:null,strokes:[],redo:[],choices:[],last:{}})
   for(let id of this.online())this.sync(id)
   g.order=g.order.filter(x=>this.clients.has(x))
   if(this.clients.size<2){g.phase='over';g.artist=null;return}
@@ -102,9 +111,10 @@ export class Room {
   const g=this.g
   if(g.phase==='paint'||g.phase==='closing'){
    const wins=settle(g),item={n:g.gallery.length+1,id:crypto.randomUUID(),title:g.q.title,artist:g.people[g.artist].name,hasRef:!!g.reference,likes:[],wins:wins.map(w=>({name:g.people[w.id].name,ms:w.ms}))}
+   for(const x of this.online())this.send(x,{board:g.strokes})
    g.gallery.push(item);this.archive(item.id,g.strokes,g.reference);g.reference=''
   }
-  g.phase=stop?'over':'result';g.paused=g.offline=g.end=0
+  g.phase=stop?'over':'result';g.manualPause=false;g.paused=g.offline=g.end=0
  }
  tick(){
   const g=this.g
@@ -119,8 +129,9 @@ export class Room {
   const g=this.g,p=g.people[id];if(!p||!this.clients.has(id))return
   const host=id===g.host,art=g.artist===id,t=m.t,person=Object.hasOwn(g.people,m.id)?g.people[m.id]:null
   if(!['preview','stroke','undo','redo'].includes(t)){const now=Date.now();if(now-(p.actionAt||0)>1000){p.actionAt=now;p.actions=0}check(++p.actions<12,'操作太频繁')}
-  check(['chat','transfer','kick','score','like','gallery','pause','stop','skip','reset','settings','start','next','refresh','search','roles','pick','answer','stroke','preview','undo','redo','ref','tip','end','judge','batch','revoke','unlock'].includes(t))
+  check(['chat','transfer','kick','score','like','gallery','pause','stop','skip','reset','settings','start','next','refresh','search','roles','pick','answer','stroke','preview','cancelPreview','undo','redo','ref','tip','end','judge','batch','revoke','unlock'].includes(t))
   this.tick()
+  if(m.round!=null&&['answer','tip','judge','revoke','batch','end','stroke','preview','cancelPreview','undo','redo','next'].includes(t))check(m.round===g.paintId,'题目已切换，上一题的操作已忽略')
   if(t==='chat'){let s=clean(m.text,150);if(!s)return;check(!p.chatAt||Date.now()-p.chatAt>450,'发送太快');p.chatAt=Date.now();this.log(s,p.name)}
   else if(t==='unlock'){check(host&&g.password);g.password='';this.log('房主已取消房间密码')}
   else if(t==='transfer'||t==='kick'||t==='score'){
@@ -131,9 +142,11 @@ export class Room {
   }
   else if(t==='like'){const item=g.gallery.find(x=>x.id===m.id);check(item);if(!item.likes.includes(id))item.likes.push(id)}
   else if(t==='gallery'){this.send(id,{gallery:g.gallery});return}
-  else if(t==='pause'){check(host&&!g.offline&&['pick','paint','closing'].includes(g.phase));if(g.paused)this.resume();else this.pause()}
+  else if(t==='pause'){check(host&&!g.offline&&['pick','paint','closing'].includes(g.phase));g.manualPause=!g.paused
+   if(g.manualPause)this.pause()
+   else{this.resume();if(g.phase==='paint'&&this.allSolved(judge(g)))this.finish()}}
   else if(t==='stop'||t==='skip'){check(host&&g.phase!=='lobby');if(t==='stop')this.finish(true);else if(g.phase==='pick')this.next();else if(['paint','closing'].includes(g.phase))this.finish()}
-  else if(t==='reset'){check(host);this.epoch++;this.removeArt?.();Object.assign(g,{phase:'lobby',round:0,strokes:[],reference:'',paintId:null,order:[],q:null,artist:null,paused:0,offline:0,history:{},memory:[],gallery:[],answers:[],loading:false,tip:''});for(let x of Object.values(g.people))Object.assign(x,stats());for(let x of this.online())this.sync(x)}
+  else if(t==='reset'){check(host);this.epoch++;this.removeArt?.();Object.assign(g,{phase:'lobby',manualPause:false,round:0,strokes:[],reference:'',paintId:null,order:[],q:null,artist:null,paused:0,offline:0,history:{},memory:[],gallery:[],answers:[],loading:false,tip:''});for(let x of Object.values(g.people))Object.assign(x,stats());for(let x of this.online())this.sync(x)}
   else if(t==='settings'){
    check(host&&g.phase==='lobby'&&m.c&&typeof m.c==='object')
    const c=Object.fromEntries(Object.keys(defaults).map(k=>[k,m.c[k]??defaults[k]]))
@@ -172,6 +185,7 @@ export class Room {
      g.last[id]=Date.now();p.tries++;g.answers.push({id,text,seq:g.answers.length,ms:g.c.seconds*1000-(g.end-Date.now())})
     }else{
      check(art)
+     if(t==='cancelPreview'){for(const x of this.online())if(x!==id)this.send(x,{cancelPreview:true});return}
      if(t==='stroke'||t==='preview'){
       check(g.phase==='paint')
       const s=m.s;check(Array.isArray(s.pts)&&s.pts.length<=6000&&s.pts.length>=2&&s.pts.length%2===0&&typeof s.color==='string'&&s.pts.every((x,i)=>Number.isInteger(x)&&x>=0&&x<(i%2?650:1000))&&/^#[a-f0-9]{6}$/i.test(s.color)&&s.w>=1&&s.w<=90&&s.alpha>=0&&s.alpha<=1&&['pen','line','circle','rect','fill','clear','eraser'].includes(s.tool))
@@ -182,8 +196,13 @@ export class Room {
       return
      }
      if(t==='undo'||t==='redo'){
+      check(g.phase==='paint','作画时间已结束')
       const [from,to]=t==='undo'?[g.strokes,g.redo]:[g.redo,g.strokes]
-      if(from.length)to.push(from.pop());this.checkpoint?.();for(let x of this.online())this.sync(x);return
+      if(from.length){
+       const line=from.pop();to.push(line)
+       g.coords=Math.max(0,(g.coords||0)+(t==='undo'?-1:1)*line.pts.length)
+      }
+      this.checkpoint?.();for(let x of this.online())this.sync(x);return
      }
      if(t==='ref'){
       check(g.phase==='paint'&&m.round===g.paintId)
@@ -207,7 +226,7 @@ export class Room {
      }
     }
     const j=judge(g)
-    if((g.phase==='closing'&&!j.head)||this.online().every(x=>x===g.artist||j.wins.some(y=>y.id===x)))this.finish()
+    if((g.phase==='closing'&&!j.head)||this.allSolved(j))this.finish()
    }
   }
   this.publish()
